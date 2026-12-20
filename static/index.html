@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>♪ Mi Música</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- Cabecera -->
+    <header>
+      <div class="logo">
+        <span class="logo-icon">♪</span>
+        <span>Mi Música</span>
+      </div>
+      <div class="search-wrap">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/>
+        </svg>
+        <input type="search" id="search" placeholder="Buscar título, artista o álbum…" autocomplete="off">
+        <kbd class="search-kbd">/</kbd>
+      </div>
+      <div class="count" id="count"></div>
+    </header>
+
+    <!-- Pestañas de vista -->
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-view="songs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        Canciones
+      </button>
+      <button class="tab" data-view="albums">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg>
+        Álbumes
+      </button>
+      <button class="tab" data-view="artists">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        Artistas
+      </button>
+    </nav>
+
+    <!-- Contenido -->
+    <main id="main">
+
+      <!-- Vista: canciones -->
+      <section id="view-songs" class="view">
+        <div class="toolbar" id="toolbar">
+          <select id="filter-artist" class="filter-select" title="Filtrar por artista">
+            <option value="">Todos los artistas</option>
+          </select>
+          <select id="filter-album" class="filter-select hidden" title="Filtrar por álbum">
+            <option value="">Todos los álbumes</option>
+          </select>
+          <button id="filter-clear" class="chip hidden" title="Quitar filtros">✕ limpiar filtros</button>
+        </div>
+        <div id="songs-list"></div>
+      </section>
+
+      <!-- Vista: álbumes -->
+      <section id="view-albums" class="view hidden">
+        <div class="grid" id="albums-grid"></div>
+      </section>
+
+      <!-- Vista: artistas -->
+      <section id="view-artists" class="view hidden">
+        <div class="grid artist-grid" id="artists-grid"></div>
+      </section>
+
+      <!-- Vista: detalle (álbum o artista) -->
+      <section id="view-detail" class="view hidden">
+        <button class="back-btn" id="btn-back">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          Atrás
+        </button>
+        <div class="hero" id="hero"></div>
+        <div class="hero-actions" id="hero-actions"></div>
+        <div class="section-title" id="detail-section-title"></div>
+        <div id="detail-content"></div>
+      </section>
+
+      <!-- Mensajes -->
+      <div id="loading" class="center-msg">
+        <div class="spinner"></div>
+        <p>Escaneando tu música…</p>
+      </div>
+      <div id="empty" class="center-msg hidden">
+        <div class="empty-icon">🎧</div>
+        <h2>No hay canciones todavía</h2>
+        <p>Copia tus archivos MP3 a <code id="musicdir"></code> y recarga la página.</p>
+      </div>
+      <div id="no-results" class="center-msg hidden">
+        <div class="empty-icon">🔍</div>
+        <h2>Sin resultados</h2>
+        <p>Prueba con otro término de búsqueda.</p>
+      </div>
+    </main>
+
+    <!-- Reproductor -->
+    <footer id="player">
+      <div class="progress-wrap" id="progress-wrap" title="Buscar en la pista">
+        <div class="progress" id="progress">
+          <div class="progress-buffered" id="progress-buffered"></div>
+          <div class="progress-played" id="progress-played"></div>
+          <div class="progress-knob" id="progress-knob"></div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <!-- Pista actual -->
+        <div class="now-playing" id="now-playing">
+          <div class="cover" id="np-cover"><span>♪</span></div>
+          <div class="np-text">
+            <div class="np-title" id="np-title">Nada sonando</div>
+            <div class="np-artist" id="np-artist">Elige una canción de la lista</div>
+          </div>
+        </div>
+
+        <!-- Controles centrales -->
+        <div class="buttons">
+          <button id="btn-shuffle" class="ctl" title="Aleatorio (S)" aria-label="Aleatorio">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="m4 4 5 5"/>
+            </svg>
+          </button>
+          <button id="btn-prev" class="ctl" title="Anterior (P)" aria-label="Anterior">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg>
+          </button>
+          <button id="btn-play" class="ctl play" title="Play/Pausa (Espacio)" aria-label="Play">
+            <svg id="icon-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            <svg id="icon-pause" viewBox="0 0 24 24" fill="currentColor" class="hidden"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+          </button>
+          <button id="btn-next" class="ctl" title="Siguiente (N)" aria-label="Siguiente">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg>
+          </button>
+          <button id="btn-repeat" class="ctl" title="Repetir (R)" aria-label="Repetir">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>
+            </svg>
+            <span class="repeat-badge" id="repeat-badge">1</span>
+          </button>
+        </div>
+
+        <!-- Tiempo + volumen -->
+        <div class="right">
+          <div class="times">
+            <span id="time-current">0:00</span>
+            <span class="time-sep">/</span>
+            <span id="time-total">0:00</span>
+          </div>
+          <div class="volume">
+            <button id="btn-mute" class="ctl small" title="Silencio (M)" aria-label="Silencio">
+              <svg id="icon-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M11 5 6 9H2v6h4l5 4z" fill="currentColor" stroke="none"/>
+                <path class="vol-waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9.5 9.5 0 0 1 0 13"/>
+              </svg>
+              <svg id="icon-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="hidden">
+                <path d="M11 5 6 9H2v6h4l5 4z" fill="currentColor" stroke="none"/>
+                <line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>
+              </svg>
+            </button>
+            <input type="range" id="vol" min="0" max="1" step="0.01" value="0.9" aria-label="Volumen">
+          </div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <audio id="audio" preload="metadata"></audio>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Caché en tiempo de ejecución de la biblioteca (se regenera sola)
+.cache/
+
+# ---- Sistema / editores ----
+.DS_Store
+Thumbs.db
+*.swp
+*~

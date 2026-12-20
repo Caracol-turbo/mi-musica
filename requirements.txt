@@ -1,0 +1,2 @@
+# Sin dependencias: el servidor usa solo la biblioteca estándar de Python 3.9+.
+# (Este archivo se conserva por compatibilidad; no hay nada que instalar.)

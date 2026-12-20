@@ -586,27 +586,38 @@ class Handler(BaseHTTPRequestHandler):
             self._pipe(p, start, length)
 
     def _pipe(self, p: Path, start: int, length: int):
-        """Volcado del fichero al socket: sendfile() con respaldo de lectura."""
+        """Volcado del fichero al socket: sendfile() (copia cero) con respaldo.
+
+        sendfile exige socket EN BLOQUEO: Handler.timeout pone la conexión en
+        modo no bloqueante (O_NONBLOCK) y, sin esto, sendfile reventaba con
+        EAGAIN en cuanto se llenaba el buffer TCP (clientes lentos por
+        Wi-Fi/LAN), matando el stream a media canción y obligando al cliente
+        a volver a pedirla desde el principio.
+        """
         self.wfile.flush()
+        sent = 0
         try:
             out_fd = self.connection.fileno()
-            with open(p, "rb") as f:
-                in_fd = f.fileno()
-                sent = 0
-                while sent < length:
-                    n = os.sendfile(out_fd, in_fd, start + sent, length - sent)
-                    if not n:
-                        break
-                    sent += n
+            self.connection.settimeout(None)              # en bloqueo durante el volcado
+            try:
+                with open(p, "rb") as f:
+                    in_fd = f.fileno()
+                    while sent < length:
+                        n = os.sendfile(out_fd, in_fd, start + sent, length - sent)
+                        if not n:
+                            break
+                        sent += n
+            finally:
+                self.connection.settimeout(self.timeout)  # restaurar timeout keep-alive
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
             return
         except OSError:
-            # sendfile no disponible: respaldo con lectura por bloques
+            # sendfile no disponible o falló: respaldo por bloques desde donde íbamos
             try:
                 with open(p, "rb") as f:
-                    f.seek(start)
-                    remaining = length
+                    f.seek(start + sent)
+                    remaining = length - sent
                     while remaining > 0:
                         chunk = f.read(min(remaining, 256 * 1024))
                         if not chunk:
@@ -617,6 +628,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
 
     # --- logging ------------------------------------------------------------------
+
+    def handle_one_request(self):
+        """Cierra en silencio si el cliente se va (keep-alive/abort): evita
+        escupir tracebacks de ConnectionReset/Timeout por cada reconexión."""
+        try:
+            super().handle_one_request()
+        except (ConnectionResetError, ConnectionAbortedError,
+                BrokenPipeError, TimeoutError):
+            self.close_connection = True
 
     def log_message(self, fmt, *args):
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))

@@ -19,6 +19,10 @@ import re
 import socket
 import sys
 import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
@@ -33,11 +37,17 @@ PORT = int(os.environ.get("PORT", 5000))
 
 BASE_DIR = Path(__file__).resolve().parent
 CACHE_FILE = BASE_DIR / ".cache" / "library.json"
+LYRICS_CACHE_FILE = BASE_DIR / ".cache" / "lyrics.json"
 STATIC_DIR = BASE_DIR / "static"
 
 # Extensiones/nombres que delatan una carátula
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 COVER_NAME_RE = re.compile(r"^(cover|folder|front|album|art)", re.IGNORECASE)
+
+# Letra: LRCLIB (base de datos libre y colaborativa; sin clave de API)
+LRCLIB_URL = "https://lrclib.net/api/get"
+LRCLIB_UA = "MiMusica/2.0 (personal self-hosted player)"
+LRCLIB_MISS_TTL = 30 * 86400      # no re-sondear "sin letra" durante 30 días
 
 # ---------------------------------------------------------------- estado global
 
@@ -49,6 +59,7 @@ _COVERS = {}                      # clave -> (mtime, size, mime, bytes)  (LRU)
 _COVER_BYTES = 0
 _COVER_MAX = 64 * 1024 * 1024     # tope de la caché de portadas
 _STATIC = {}                      # nombre -> {"body", "gz", "etag", "type"}
+_LYRICS = {}                      # rel -> {"mtime", "size", "data"|"miss", "ts"}
 
 
 # ---------------------------------------------------------------- caché de metadatos
@@ -77,6 +88,55 @@ def _save_meta_cache():
         _META_DIRTY = False
     except Exception as e:
         print("aviso: no se pudo guardar la caché:", e, file=sys.stderr)
+
+
+def _load_lyrics_cache():
+    global _LYRICS
+    try:
+        with open(LYRICS_CACHE_FILE, "rb") as f:
+            _LYRICS = json.load(f).get("tracks", {})
+    except Exception:
+        _LYRICS = {}
+
+
+def _save_lyrics_cache():
+    """Guarda la caché de letras de forma atómica (tmp + rename)."""
+    try:
+        LYRICS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = LYRICS_CACHE_FILE.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "tracks": _LYRICS}, f,
+                      ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, LYRICS_CACHE_FILE)
+    except Exception as e:
+        print("aviso: no se pudo guardar la caché de letras:", e, file=sys.stderr)
+
+
+# ---------------------------------------------------------------- letra (LRCLIB)
+
+def _fetch_lyrics(track: dict):
+    """Consulta LRCLIB -> {"synced", "plain", "instrumental"}.
+
+    Lanza HTTPError(404) si no existe letra; URLError/TimeoutError si falla
+    la red (en ese caso NO se cachea el resultado).
+    """
+    params = {
+        "track_name": track["title"],
+        "artist_name": track["artist"] or "",
+        "album_name": track["album"] or "",
+    }
+    if track.get("duration"):
+        params["duration"] = str(track["duration"])
+    url = LRCLIB_URL + "?" + urllib.parse.urlencode(
+        {k: v for k, v in params.items() if v})
+    req = urllib.request.Request(url, headers={"User-Agent": LRCLIB_UA})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        d = json.load(r)
+    return {
+        "synced": d.get("syncedLyrics") or None,
+        "plain": d.get("plainLyrics") or None,
+        "instrumental": bool(d.get("instrumental")),
+    }
 
 
 def find_cover_image(path: Path):
@@ -289,6 +349,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._static(path[len("/static/"):], head)
             elif path == "/api/tracks":
                 self._tracks(head)
+            elif path.startswith("/api/lyrics/"):
+                self._lyrics(path[len("/api/lyrics/"):], head)
             elif path.startswith("/api/cover/"):
                 self._cover(path[len("/api/cover/"):], head)
             elif path.startswith("/stream/"):
@@ -339,6 +401,68 @@ class Handler(BaseHTTPRequestHandler):
             body = lib["gz"]
             h["Content-Encoding"] = "gzip"
         self._send(200, h, body, head)
+
+    # --- /api/lyrics -------------------------------------------------------------
+
+    def _lyrics(self, rel: str, head: bool):
+        """Letra de una pista desde LRCLIB, con caché persistente en disco.
+
+        Cada pista se consulta una sola vez (se valida por mtime+tamaño del
+        fichero). Los "sin letra" también se cachean, con caducidad de 30 días.
+        """
+        lib = scan()
+        track = next((t for t in lib["tracks"] if t["id"] == rel), None)
+        if track is None:
+            self._error(404, "404 Not Found", head)
+            return
+
+        mtime = size = 0
+        p = _safe_path(rel)
+        if p is not None:
+            try:
+                st = p.stat()
+                mtime, size = st.st_mtime_ns, st.st_size
+            except OSError:
+                pass
+
+        entry = _LYRICS.get(rel)
+        if entry and entry.get("mtime") == mtime and entry.get("size") == size:
+            if "data" in entry:
+                self._send_lyrics(entry["data"], head)
+                return
+            if entry.get("miss") and time.time() - entry.get("ts", 0) < LRCLIB_MISS_TTL:
+                self._send_lyrics({"miss": True}, head)
+                return
+
+        try:
+            data = _fetch_lyrics(track)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                with _lock:
+                    _LYRICS[rel] = {"mtime": mtime, "size": size,
+                                    "miss": True, "ts": time.time()}
+                _save_lyrics_cache()
+                self._send_lyrics({"miss": True}, head)
+                return
+            self._send_lyrics({"error": f"LRCLIB respondió {e.code}"}, head)
+            return
+        except Exception:
+            self._send_lyrics({"error": "no se pudo conectar con LRCLIB"}, head)
+            return
+
+        with _lock:
+            _LYRICS[rel] = {"mtime": mtime, "size": size, "data": data,
+                            "ts": time.time()}
+        _save_lyrics_cache()
+        self._send_lyrics(data, head)
+
+    def _send_lyrics(self, obj: dict, head: bool):
+        code = 503 if "error" in obj else 200
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self._send(code, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-cache",
+        }, body, head)
 
     # --- /api/cover -------------------------------------------------------------
 
@@ -535,6 +659,7 @@ def main():
     if not MUSIC_DIR.is_dir():
         print(f"¡Ojo! La carpeta de música no existe: {MUSIC_DIR}")
     _load_meta_cache()
+    _load_lyrics_cache()
     _preload_static()
 
     # precalentar la biblioteca en segundo plano (el servidor responde ya)

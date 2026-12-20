@@ -64,6 +64,13 @@ MUSIC_DIR=~/OtraCarpeta PORT=8080 python3 app.py
 - Reproductor fijo: la música sigue sonando al buscar o navegar.
 - Búsqueda instantánea, aleatorio, repetir (lista/pista), volumen persistente, atajos de teclado.
 - Controles multimedia del sistema (MediaSession API).
+- **Letra de las canciones estilo Spotify**: letras *sincronizadas* (LRC) desde
+  [LRCLIB](https://lrclib.net), la base de datos libre y colaborativa (sin clave
+  de API). La línea actual se resalta y sigue la reproducción, con auto-scroll y
+  fondo difuminado de la portada; tocar una línea salta a ese punto. Si solo hay
+  letra sin sincronizar se muestra tal cual; si no existe, se avisa. Cada pista se
+  consulta **una sola vez** (caché persistente en `.cache/lyrics.json`, las
+  ausencias se re-sondean a los 30 días). Requiere internet.
 
 ### Atajos de teclado
 
@@ -76,6 +83,7 @@ MUSIC_DIR=~/OtraCarpeta PORT=8080 python3 app.py
 | `N` / `P`        | Siguiente / anterior       |
 | `S` / `R`        | Aleatorio / repetir        |
 | `M`              | Silencio                   |
+| `L`              | Mostrar/ocultar la letra   |
 | `/`              | Enfocar la búsqueda        |
 | `Esc`            | Volver de una vista detalle|
 

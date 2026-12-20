@@ -148,6 +148,11 @@
 
         <!-- Tiempo + volumen -->
         <div class="right">
+          <button id="btn-lyrics" class="ctl small" title="Letra (L)" aria-label="Letra">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h4"/>
+            </svg>
+          </button>
           <div class="times">
             <span id="time-current">0:00</span>
             <span class="time-sep">/</span>
@@ -169,6 +174,23 @@
         </div>
       </div>
     </footer>
+  </div>
+
+  <!-- Letra -->
+  <div id="lyrics-view" class="lyrics-view hidden">
+    <div class="lyrics-bg" id="lyrics-bg"></div>
+    <div class="lyrics-bar">
+      <button id="lyrics-close" class="ctl" title="Cerrar letra (Esc)" aria-label="Cerrar letra">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+      <div class="lyrics-np">
+        <div class="lyrics-kind">Letra</div>
+        <div class="lyrics-track" id="lyrics-track">Nada sonando</div>
+      </div>
+    </div>
+    <div class="lyrics-scroll" id="lyrics-scroll">
+      <div class="lyrics-body" id="lyrics-body"></div>
+    </div>
   </div>
 
   <audio id="audio" preload="metadata"></audio>

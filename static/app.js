@@ -18,6 +18,10 @@ let prevView = "songs";
 
 const filters = { artist: "", album: "", q: "" };
 
+/* Letra (LRCLIB vía /api/lyrics) */
+const lyrics = { rel: null, status: "idle", lines: null, plain: null, error: "", active: -1 };
+const LRC_TIME_RE = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+
 const $ = (id) => document.getElementById(id);
 const els = {
   main: $("main"), list: $("songs-list"), loading: $("loading"), empty: $("empty"),
@@ -37,6 +41,9 @@ const els = {
   progWrap: $("progress-wrap"), prog: $("progress"), progPlayed: $("progress-played"),
   progBuf: $("progress-buffered"), knob: $("progress-knob"),
   tCur: $("time-current"), tTot: $("time-total"),
+  btnLyrics: $("btn-lyrics"), lyricsView: $("lyrics-view"), lyricsBg: $("lyrics-bg"),
+  lyricsClose: $("lyrics-close"), lyricsTrack: $("lyrics-track"),
+  lyricsScroll: $("lyrics-scroll"), lyricsBody: $("lyrics-body"),
 };
 
 /* ============================================================
@@ -378,6 +385,12 @@ function playIndex(i) {
   render();
   scrollActiveIntoView();
   updateMediaSession(t);
+  if (lyricsOpen()) {                        // el panel queda abierto: cargar nueva pista
+    els.lyricsTrack.textContent = `${t.title} — ${artistOf(t)}`;
+    setLyricsBg(t);
+    lyrics.rel = null;
+    loadLyrics(t);
+  }
 }
 
 function togglePlay() {
@@ -455,6 +468,7 @@ function updateProgress() {
   els.knob.style.left = pct + "%";
   els.tCur.textContent = fmt(c);
   els.tTot.textContent = fmt(d);
+  updateLyrics();
 }
 
 function updateBuffered() {
@@ -512,6 +526,145 @@ els.btnRepeat.addEventListener("click", () => {
   els.btnRepeat.classList.toggle("on", repeat > 0);
   els.repeatBadge.textContent = repeat === 2 ? "1" : "";
   els.btnRepeat.title = ["Repetir (R): desactivado", "Repetir (R): toda la lista", "Repetir (R): esta pista"][repeat];
+});
+
+/* ---------- letra (LRCLIB) ---------- */
+function parseLrc(text) {
+  const out = [];
+  for (const raw of String(text).split(/\r?\n/)) {
+    LRC_TIME_RE.lastIndex = 0;
+    const times = [];
+    let m;
+    while ((m = LRC_TIME_RE.exec(raw)) !== null) {
+      const frac = m[3] ? parseInt((m[3] + "00").slice(0, 3), 10) : 0;
+      times.push(parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + frac / 1000);
+    }
+    if (times.length) {
+      const txt = raw.replace(LRC_TIME_RE, "").trim();
+      for (const t of times) out.push({ t, text: txt });
+    }
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out;
+}
+
+const lyricsOpen = () => !els.lyricsView.classList.contains("hidden");
+
+function setLyricsBg(t) {
+  els.lyricsBg.style.backgroundImage = t && t.cover ? `url("${t.cover}")` : "";
+}
+
+function toggleLyrics() {
+  if (lyricsOpen()) { closeLyrics(); return; }
+  if (current < 0) return;              // no hay nada sonando
+  const t = queue[current];
+  els.lyricsView.classList.remove("hidden");
+  els.btnLyrics.classList.add("on");
+  els.lyricsTrack.textContent = `${t.title} — ${artistOf(t)}`;
+  setLyricsBg(t);
+  if (lyrics.rel !== t.id) loadLyrics(t);
+  else { renderLyrics(); updateLyrics(true); }
+}
+
+function closeLyrics() {
+  els.lyricsView.classList.add("hidden");
+  els.btnLyrics.classList.remove("on");
+}
+
+async function loadLyrics(t) {
+  lyrics.rel = t.id; lyrics.status = "loading";
+  lyrics.lines = null; lyrics.plain = null; lyrics.error = ""; lyrics.active = -1;
+  renderLyrics();
+  try {
+    const res = await fetch(`/api/lyrics/${encodeURIComponent(t.id)}`);
+    const j = await res.json();
+    if (lyrics.rel !== t.id) return;             // cambió de pista durante la carga
+    if (!res.ok || j.error) {
+      lyrics.status = "error";
+      lyrics.error = j.error || `Error HTTP ${res.status}`;
+    } else if (j.miss) lyrics.status = "empty";
+    else if (j.synced) {
+      const lines = parseLrc(j.synced);
+      if (lines.length) { lyrics.lines = lines; lyrics.status = "ready"; }
+      else lyrics.status = "empty";
+    } else if (j.plain) { lyrics.plain = j.plain; lyrics.status = "ready"; }
+    else lyrics.status = "empty";
+  } catch (e) {
+    if (lyrics.rel !== t.id) return;
+    lyrics.status = "error"; lyrics.error = e.message;
+  }
+  renderLyrics();
+  if (lyricsOpen() && lyrics.status === "ready" && lyrics.lines) updateLyrics(true);
+}
+
+function renderLyrics() {
+  const body = els.lyricsBody;
+  if (lyrics.status === "loading") {
+    body.className = "lyrics-body";
+    body.innerHTML = `<div class="lyrics-state"><div class="spinner"></div><p>Buscando letra…</p></div>`;
+    return;
+  }
+  if (lyrics.status === "error") {
+    body.className = "lyrics-body";
+    body.innerHTML = `<div class="lyrics-state"><div class="empty-icon">📡</div>
+      <p>${esc(lyrics.error || "No se pudo obtener la letra")}</p>
+      <button class="lyrics-retry" id="lyrics-retry">Reintentar</button></div>`;
+    const btn = $("lyrics-retry");
+    if (btn) btn.addEventListener("click", () => {
+      const t = queue[current];
+      if (t) { lyrics.rel = null; loadLyrics(t); }
+    });
+    return;
+  }
+  if (lyrics.status === "empty") {
+    body.className = "lyrics-body";
+    body.innerHTML = `<div class="lyrics-state"><div class="empty-icon">🎤</div>
+      <h2>Sin letra disponible</h2>
+      <p>LRCLIB no tiene letra para esta pista (o es instrumental).</p></div>`;
+    return;
+  }
+  if (lyrics.lines) {
+    body.className = "lyrics-body synced";
+    body.innerHTML = lyrics.lines.map((l, i) =>
+      `<div class="lyrics-line" data-t="${l.t}" data-i="${i}">${l.text ? esc(l.text) : "&nbsp;"}</div>`
+    ).join("");
+  } else if (lyrics.plain) {
+    body.className = "lyrics-body";
+    body.innerHTML = `<div class="lyrics-plain">${esc(lyrics.plain)}</div>`;
+  }
+}
+
+function updateLyrics(immediate = false) {
+  if (!lyricsOpen() || !lyrics.lines) return;
+  const time = audio.currentTime;
+  let idx = -1;
+  for (let i = 0; i < lyrics.lines.length; i++) {
+    if (lyrics.lines[i].t <= time + 0.2) idx = i; else break;
+  }
+  if (idx === lyrics.active) return;
+  const prev = els.lyricsBody.querySelector(".lyrics-line.active");
+  if (prev) prev.classList.remove("active");
+  lyrics.active = idx;
+  if (idx < 0) return;
+  const el = els.lyricsBody.children[idx];
+  if (!el) return;
+  el.classList.add("active");
+  // centrar la línea activa en el contenedor (coords de viewport: robusto)
+  const cRect = els.lyricsScroll.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  els.lyricsScroll.scrollBy({
+    top: (r.top + r.height / 2) - (cRect.top + cRect.height / 2),
+    behavior: immediate ? "auto" : "smooth",
+  });
+}
+
+els.btnLyrics.addEventListener("click", toggleLyrics);
+els.lyricsClose.addEventListener("click", closeLyrics);
+els.lyricsBody.addEventListener("click", (e) => {
+  const line = e.target.closest(".lyrics-line");
+  if (!line) return;
+  audio.currentTime = parseFloat(line.dataset.t) || 0;
+  audio.play().catch(() => {});
 });
 
 /* ---------- clics en el contenido (delegación) ---------- */
@@ -640,7 +793,11 @@ document.addEventListener("keydown", (e) => {
     case "s": case "S": els.btnShuffle.click(); break;
     case "r": case "R": els.btnRepeat.click(); break;
     case "m": case "M": els.btnMute.click(); break;
-    case "Escape": if (view === "detail") back(); break;
+    case "l": case "L": toggleLyrics(); break;
+    case "Escape":
+      if (lyricsOpen()) closeLyrics();
+      else if (view === "detail") back();
+      break;
     case "/": e.preventDefault(); els.search.focus(); break;
   }
 });

@@ -47,17 +47,44 @@ Ejemplo con otra carpeta:
 MUSIC_DIR=~/OtraCarpeta PORT=8080 python3 app.py
 ```
 
-## Rendimiento (medido en esta máquina, 92 pistas / 500 MB)
+## Rendimiento (medido el 2026-12-20 en esta máquina)
 
-| Métrica                    | Valor                |
-|----------------------------|----------------------|
-| RAM en reposo              | ~27 MB               |
-| RAM tras 40 MB de streaming| +0 MB (sendfile)     |
-| CPU sirviendo 40 MB        | ~10 ms               |
-| Latencia API               | ~4 ms (304: ~4 ms, 0 bytes) |
-| API con gzip               | 38 KB → 3,6 KB       |
-| Dependencias               | 0 (antes: Flask+mutagen) |
+Arch Linux · 8 núcleos · 15 GiB RAM · biblioteca: 89 MP3 / 500 MiB ·
+pruebas por **localhost** (loopback: el throughput es el techo posible; en red
+real será menor, pero el consumo de CPU/RAM del servidor se mantiene) ·
+benchmark con script Python de biblioteca estándar (RSS y CPU leídos de `/proc`).
 
+### Arranque y memoria
+
+| Métrica | Valor |
+|---|---|
+| Lanzar proceso → puerto TCP escuchando | ≈ 0,3 s |
+| 1ª petición `/api/tracks` con caché en disco | 43 ms |
+| Escaneo ID3 completo sin caché (89 pistas) | ≈ 0,3 s hasta biblioteca lista |
+| RAM en reposo | **27,7 MiB** |
+| RAM tras servir la biblioteca entera 3 veces | 29,0 MiB (sendfile no infla la RAM) |
+| RAM tras uso prolongado (portadas cacheadas) | ≈ 60 MiB (tope LRU: 64 MiB) |
+
+### API y compresión
+
+| Métrica | Valor |
+|---|---|
+| `GET /api/tracks` 200 (50 peticiones) | mediana **3,2 ms** · p95 3,8 ms · máx 4,6 ms |
+| `GET /api/tracks` 304 con ETag (30 peticiones) | mediana **3,2 ms** |
+| JSON con gzip | 37 KB → 3,5 KB (**10,8×**) |
+
+### Streaming (sendfile, copia cero)
+
+| Escenario | Throughput | CPU del servidor |
+|---|---|---|
+| Biblioteca completa en secuencial (lectura de disco) | 338 MiB/s | 0,42 s (28 % de 1 núcleo) |
+| 16 clientes en paralelo (página cacheada) | 2719 MiB/s | 0,12 s |
+| 32 clientes en paralelo (página cacheada) | 3095 MiB/s | 0,10 s |
+
+> El audio necesita ≈ 0,02–0,04 MiB/s por stream (128–320 kbps): con una mil
+> parte del throughput anterior habría para decenas de oyentes simultáneos.
+
+- **Cero dependencias**: solo biblioteca estándar de Python 3.9+ (antes: Flask + mutagen).
 - **Streaming con `os.sendfile()`** (copia cero): la CPU apenas trabaja al
   reproducir, incluso con muchas pistas en paralelo.
 - **Caché persistente de metadatos** (`.cache/library.json`): el arranque no
@@ -66,6 +93,39 @@ MUSIC_DIR=~/OtraCarpeta PORT=8080 python3 app.py
   la página, sin reiniciar el servidor.
 - **ETag / 304 / gzip** en estáticos, API y portadas.
 - HTTP/1.1 keep-alive con threads daemon y TCP_NODELAY.
+
+## Comparativa con Jellyfin y Navidrome (datos publicados)
+
+> ⚠️ **Metodología honesta**: los datos de Mi Música son **medidos en esta
+> máquina** (tablas de arriba). Los de Navidrome y Jellyfin proceden de
+> **pruebas públicas de terceros, en otro hardware y con otras bibliotecas**
+> (fuentes al final); sirven como orden de magnitud, no como cara a cara.
+> Y no son comparables a partes iguales: Jellyfin y Navidrome son **servidores multimedia completos**
+> (transcodificación, multiusuario, metadatos por internet, apps oficiales);
+> Mi Música es un **streamer MP3 directo y mínimo**.
+
+| Métrica | Mi Música (medido aquí) | Navidrome (publicado) | Jellyfin (publicado) |
+|---|---|---|---|
+| Runtime | Python 3 stdlib · 1 proceso | Go · 1 binario | .NET · servidor + ffmpeg |
+| RAM en reposo | **≈ 28 MiB** | 14–26 MB típica (picos 94–236) | 139–190 MiB (vacío); 200–460 en uso |
+| Arranque | **≈ 0,3 s**; escaneo completo 0,3 s (89 pistas) | ≈ 0,8 s; escaneo 18,9 s (1871 archivos/7 GB) | 3–11 s; escaneo 57,7 s (30 GB) |
+| Listado de biblioteca | **3,2 ms** (89 pistas, local) | 30–53 ms (1871 pistas, VPS ARM 2 núcleos) | ≈ 54 req/s con 50 conexiones |
+| Streaming | ver tablas de arriba (loopback) | reproducción directa + transcodificación | reproducción directa ≈ 78 MB/s (1 stream) |
+| Transcodificación | No (solo MP3 directo) | Sí (ffmpeg) | Sí (ffmpeg + aceleración HW) |
+| Huella en disco | **≈ 0,1 MB de código** | imagen 332 MB; 361 MB de datos tras pruebas | imagen 2,4–2,5 GB |
+| RAM recomendada | ≈ 50 MiB (cualquier Pi con Python 3) | 128–256 MB (una Pi 5 de 2 GB va sobrada) | 4–8 GB (documentación oficial) |
+
+**En resumen**: para escuchar los MP3 que ya tienes en disco desde el navegador
+o el móvil con la huella mínima (ideal para una Raspberry Pi o un NAS viejo),
+Mi Música lo cubre sin más. Si necesitas transcodificar formatos que tu
+dispositivo no reproduce, varios usuarios, o metadatos/portadas automáticos de
+internet, usa Navidrome (enfocado a música) o Jellyfin (audio/video/fotos) —
+a cambio de 10–100× más RAM y de una base de datos que mantener.
+
+**Fuentes** (consultadas el 2026-12-20; hardware y bibliotecas ajenas):
+
+- *Navidrome*: [toolchest.crintech.pro/apps/navidrome](https://toolchest.crintech.pro/apps/navidrome/) (RAM típica 14 MB, pico 94 MB) · [chikewa.com](https://chikewa.com/2026/08/23/navidrome-docker-compose-guide/) (~26 MiB reposo, 40–60 con 1 stream FLAC) · [melonslab.com](https://www.melonslab.com/guides/navidrome-podman) (22 MB; transcodificado ≈ 5,6 s CPU por pista) · [vpsfolio.com](https://vpsfolio.com/navidrome-docker-self-hosting/) (26,1 MB) · [discusión #5289 en GitHub](https://github.com/navidrome/navidrome/discussions/5289) (usuario con 68 MB en reposo) · [benchmark Musonic vs Navidrome 0.64.2](https://musonic.doodz.dev/docs/about/benchmark/) (escaneo 18,9 s, listado 52,7 ms, 156 req/s con 64 clientes — *proyecto competidor, tomar con pinzas*)
+- *Jellyfin*: [selfhostbench.com](https://selfhostbench.com/jellyfin-docker-compose/) (186 MiB reposo, pico 406 con transcodificado, 11 s arranque, 12.4) · [noderings.com](https://noderings.com/blog/jellyfin-docker-vps) (157 MiB cgroup / 268 MiB PSS; direct-play ≈ 175 MiB) · [privatebyte.com](https://privatebyte.com/blog/what-actually-runs-on-a-2gb-vps) (139 MiB con biblioteca vacía, imagen 2,4 GB) · [dev.to: Rustyfin vs Jellyfin 12.4](https://dev.to/mensonones/i-built-a-lightweight-jellyfin-alternative-in-rust-here-are-the-benchmarks-10mf) (54 req/s API, direct-play 78 MB/s, escaneo 57,7 s/30 GB) · [homelabproof.com](https://homelabproof.com/guides/jellyfin-cpu-transcoding/) (13 transcodificaciones 1080p→720p en 4 vCPU; direct-play < 1 % de 1 vCPU)
 
 ## Funcionalidades
 

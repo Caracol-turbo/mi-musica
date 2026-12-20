@@ -191,6 +191,31 @@
     <div class="lyrics-scroll" id="lyrics-scroll">
       <div class="lyrics-body" id="lyrics-body"></div>
     </div>
+
+    <!-- mini reproductor sobre la letra -->
+    <div class="lyrics-mini">
+      <div class="lp-cover" id="lp-cover"><span>♪</span></div>
+      <div class="lp-text">
+        <div class="lp-title" id="lp-title">—</div>
+        <div class="lp-artist" id="lp-artist"></div>
+      </div>
+      <div class="lp-controls">
+        <button id="lp-prev" class="ctl small" title="Anterior (P)" aria-label="Anterior">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg>
+        </button>
+        <button id="lp-play" class="ctl small lp-play" title="Play/Pausa (Espacio)" aria-label="Play/Pausa">
+          <svg id="icon-lp-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          <svg id="icon-lp-pause" viewBox="0 0 24 24" fill="currentColor" class="hidden"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+        </button>
+        <button id="lp-next" class="ctl small" title="Siguiente (N)" aria-label="Siguiente">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg>
+        </button>
+      </div>
+      <div class="lp-progress" id="lp-progress" title="Buscar en la pista">
+        <div class="lp-played" id="lp-played"></div>
+      </div>
+      <span class="lp-time" id="lp-time">0:00</span>
+    </div>
   </div>
 
   <audio id="audio" preload="metadata"></audio>

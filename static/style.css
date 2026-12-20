@@ -862,7 +862,59 @@ button.ctl.small svg { width: 16px; height: 16px; }
 }
 .lyrics-retry:hover { background: var(--bg-hover); }
 
+/* mini reproductor al pie de la vista de letra */
+.lyrics-mini {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+  background: rgba(12, 12, 18, .55);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.lp-cover {
+  width: 40px; height: 40px;
+  border-radius: 8px;
+  background: var(--bg-elev);
+  display: grid; place-items: center;
+  color: var(--text-dim);
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.lp-cover img { width: 100%; height: 100%; object-fit: cover; }
+.lp-text { min-width: 0; max-width: 30%; }
+.lp-title {
+  font-size: .85rem; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lp-artist {
+  font-size: .72rem; color: var(--text-dim); margin-top: 1px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lp-controls { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+button.lp-play { background: var(--grad); color: #fff; }
+button.lp-play:hover { filter: brightness(1.12); background: var(--grad); color: #fff; }
+.lp-progress {
+  flex: 1; min-width: 60px;
+  height: 4px;
+  border-radius: 2px;
+  background: #2c2c3d;
+  cursor: pointer;
+  position: relative;
+}
+.lp-played { height: 100%; width: 0%; border-radius: 2px; background: var(--grad); }
+.lp-time {
+  font-size: .72rem; color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
 @media (max-width: 760px) {
   .lyrics-line { font-size: 1.12rem; }
   .lyrics-body { padding: 0 18px; }
+  .lp-text { max-width: 26%; }
+  .lp-time { display: none; }
 }

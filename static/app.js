@@ -21,6 +21,8 @@ const filters = { artist: "", album: "", q: "" };
 /* Letra (LRCLIB vía /api/lyrics) */
 const lyrics = { rel: null, status: "idle", lines: null, plain: null, error: "", active: -1 };
 const LRC_TIME_RE = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+let lyricsFollow = true;       // false mientras el usuario hojea la letra a mano
+let lyricsFollowTimer = 0;
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -44,6 +46,10 @@ const els = {
   btnLyrics: $("btn-lyrics"), lyricsView: $("lyrics-view"), lyricsBg: $("lyrics-bg"),
   lyricsClose: $("lyrics-close"), lyricsTrack: $("lyrics-track"),
   lyricsScroll: $("lyrics-scroll"), lyricsBody: $("lyrics-body"),
+  lpCover: $("lp-cover"), lpTitle: $("lp-title"), lpArtist: $("lp-artist"),
+  lpPrev: $("lp-prev"), lpPlay: $("lp-play"), iconLpPlay: $("icon-lp-play"),
+  iconLpPause: $("icon-lp-pause"), lpNext: $("lp-next"),
+  lpProgress: $("lp-progress"), lpPlayed: $("lp-played"), lpTime: $("lp-time"),
 };
 
 /* ============================================================
@@ -389,6 +395,8 @@ function playIndex(i) {
     els.lyricsTrack.textContent = `${t.title} — ${artistOf(t)}`;
     setLyricsBg(t);
     lyrics.rel = null;
+    lyricsFollow = true;
+    syncLyricsMini(t);
     loadLyrics(t);
   }
 }
@@ -435,11 +443,13 @@ audio.addEventListener("play", () => {
   els.iconPlay.classList.add("hidden");
   els.iconPause.classList.remove("hidden");
   syncEq();
+  syncLpIcons();
 });
 audio.addEventListener("pause", () => {
   els.iconPlay.classList.remove("hidden");
   els.iconPause.classList.add("hidden");
   syncEq();
+  syncLpIcons();
 });
 audio.addEventListener("ended", () => {
   if (repeat === 2) { audio.currentTime = 0; audio.play(); return; }
@@ -468,6 +478,8 @@ function updateProgress() {
   els.knob.style.left = pct + "%";
   els.tCur.textContent = fmt(c);
   els.tTot.textContent = fmt(d);
+  els.lpPlayed.style.width = (d ? (c / d) * 100 : 0) + "%";
+  els.lpTime.textContent = fmt(c);
   updateLyrics();
 }
 
@@ -562,6 +574,8 @@ function toggleLyrics() {
   els.btnLyrics.classList.add("on");
   els.lyricsTrack.textContent = `${t.title} — ${artistOf(t)}`;
   setLyricsBg(t);
+  lyricsFollow = true;
+  syncLyricsMini(t);
   if (lyrics.rel !== t.id) loadLyrics(t);
   else { renderLyrics(); updateLyrics(true); }
 }
@@ -649,6 +663,7 @@ function updateLyrics(immediate = false) {
   const el = els.lyricsBody.children[idx];
   if (!el) return;
   el.classList.add("active");
+  if (!lyricsFollow) return;                 // el usuario hojea: resaltar sí, arrastrar no
   // centrar la línea activa en el contenedor (coords de viewport: robusto)
   const cRect = els.lyricsScroll.getBoundingClientRect();
   const r = el.getBoundingClientRect();
@@ -663,9 +678,52 @@ els.lyricsClose.addEventListener("click", closeLyrics);
 els.lyricsBody.addEventListener("click", (e) => {
   const line = e.target.closest(".lyrics-line");
   if (!line) return;
+  lyricsFollow = true;                       // al saltar a una línea, seguir de nuevo
   audio.currentTime = parseFloat(line.dataset.t) || 0;
   audio.play().catch(() => {});
 });
+
+/* ---------- mini reproductor de la vista de letra ---------- */
+function syncLyricsMini(t) {
+  els.lpCover.innerHTML = t.cover ? `<img src="${t.cover}" alt="">` : "<span>♪</span>";
+  els.lpTitle.textContent = t.title;
+  els.lpArtist.textContent = artistOf(t);
+  syncLpIcons();
+}
+
+function syncLpIcons() {
+  const playing = !audio.paused;
+  els.iconLpPlay.classList.toggle("hidden", playing);
+  els.iconLpPause.classList.toggle("hidden", !playing);
+}
+
+// si el usuario hojea la letra con rueda/dedo, no arrastrar durante 6 s
+function bumpLyricsNoFollow() {
+  lyricsFollow = false;
+  clearTimeout(lyricsFollowTimer);
+  lyricsFollowTimer = setTimeout(() => { lyricsFollow = true; }, 6000);
+}
+els.lyricsScroll.addEventListener("wheel", bumpLyricsNoFollow, { passive: true });
+els.lyricsScroll.addEventListener("touchmove", bumpLyricsNoFollow, { passive: true });
+
+els.lpPlay.addEventListener("click", togglePlay);
+els.lpPrev.addEventListener("click", prev);
+els.lpNext.addEventListener("click", next);
+let lpDragging = false;
+const lpPctOf = (e) => {
+  const r = els.lpProgress.getBoundingClientRect();
+  return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+};
+const lpSeekTo = (p) => {
+  if (audio.duration) { audio.currentTime = p * audio.duration; updateProgress(); }
+};
+els.lpProgress.addEventListener("pointerdown", (e) => {
+  lpDragging = true;
+  els.lpProgress.setPointerCapture(e.pointerId);
+  lpSeekTo(lpPctOf(e));
+});
+els.lpProgress.addEventListener("pointermove", (e) => { if (lpDragging) lpSeekTo(lpPctOf(e)); });
+els.lpProgress.addEventListener("pointerup", () => { lpDragging = false; });
 
 /* ---------- clics en el contenido (delegación) ---------- */
 document.addEventListener("click", (e) => {

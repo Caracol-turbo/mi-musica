@@ -14,6 +14,25 @@ python3 app.py
 
 Abre en el navegador: **http://localhost:5000**
 
+## Encender y apagar el servicio
+
+`mimusica.sh` es el interruptor del servicio:
+
+```bash
+./mimusica.sh            # enciende si está apagado; apaga si está encendido
+./mimusica.sh start      # forzar encendido
+./mimusica.sh stop       # apagar
+./mimusica.sh restart    # reiniciar
+./mimusica.sh status     # ¿está corriendo?
+```
+
+Detecta el servicio aunque se haya arrancado a mano (localiza el proceso
+por el puerto), guarda el PID y el log en `.cache/`, y nunca mata un
+proceso que no sea el servicio. Respeta `PORT`, `HOST` y `MUSIC_DIR`.
+
+Truco: añade un alias a tu shell para encenderlo/apagarlo desde cualquier
+carpeta: `alias musica='~/prueba/mi-musica/mimusica.sh'`
+
 ## Configuración
 
 | Variable    | Por defecto        | Descripción                          |

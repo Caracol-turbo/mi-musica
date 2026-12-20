@@ -664,13 +664,11 @@ function updateLyrics(immediate = false) {
   if (!el) return;
   el.classList.add("active");
   if (!lyricsFollow) return;                 // el usuario hojea: resaltar sí, arrastrar no
-  // centrar la línea activa en el contenedor (coords de viewport: robusto)
-  const cRect = els.lyricsScroll.getBoundingClientRect();
-  const r = el.getBoundingClientRect();
-  els.lyricsScroll.scrollBy({
-    top: (r.top + r.height / 2) - (cRect.top + cRect.height / 2),
-    behavior: immediate ? "auto" : "smooth",
-  });
+  // centrado ABSOLUTO: offsetTop relativo a .lyrics-body (position:relative).
+  // El scrollBy relativo acumulaba error si había una animación smooth en
+  // vuelo o el usuario estaba deslizando: la letra "se subía sola".
+  const top = el.offsetTop - els.lyricsScroll.clientHeight / 2 + el.clientHeight / 2;
+  els.lyricsScroll.scrollTo({ top: Math.max(0, top), behavior: immediate ? "auto" : "smooth" });
 }
 
 els.btnLyrics.addEventListener("click", toggleLyrics);
@@ -697,14 +695,15 @@ function syncLpIcons() {
   els.iconLpPause.classList.toggle("hidden", !playing);
 }
 
-// si el usuario hojea la letra con rueda/dedo, no arrastrar durante 6 s
+// si el usuario hojea la letra (rueda, dedo o barra de scroll), no arrastrar 8 s
 function bumpLyricsNoFollow() {
   lyricsFollow = false;
   clearTimeout(lyricsFollowTimer);
-  lyricsFollowTimer = setTimeout(() => { lyricsFollow = true; }, 6000);
+  lyricsFollowTimer = setTimeout(() => { lyricsFollow = true; }, 8000);
 }
 els.lyricsScroll.addEventListener("wheel", bumpLyricsNoFollow, { passive: true });
 els.lyricsScroll.addEventListener("touchmove", bumpLyricsNoFollow, { passive: true });
+els.lyricsScroll.addEventListener("pointerdown", bumpLyricsNoFollow);
 
 els.lpPlay.addEventListener("click", togglePlay);
 els.lpPrev.addEventListener("click", prev);

@@ -60,6 +60,7 @@ _COVER_BYTES = 0
 _COVER_MAX = 64 * 1024 * 1024     # tope de la caché de portadas
 _STATIC = {}                      # nombre -> {"body", "gz", "etag", "type"}
 _LYRICS = {}                      # rel -> {"mtime", "size", "data"|"miss", "ts"}
+_DATE_CACHE = ["", 0.0]           # [texto, monotonic] cabecera Date, refresco 1 s
 
 
 # ---------------------------------------------------------------- caché de metadatos
@@ -214,16 +215,23 @@ def scan():
                 "etag": '"empty"'}
 
     entries = []
-    for root, dirs, files in os.walk(MUSIC_DIR):
+    root_str = str(MUSIC_DIR)
+    plen = len(root_str)
+    for root, dirs, files in os.walk(root_str):
         dirs.sort()
+        # Ruta relativa con operaciones de string puras: pathlib cuesta ~4× más
+        # por fichero y scan() se ejecuta en CADA petición /api/tracks (ruta
+        # caliente). La salida (rel, tamaño, mtime) es idéntica a la versión
+        # anterior, así que la firma y la detección en caliente no cambian.
+        rel_root = root[plen:].lstrip("/") if root.startswith(root_str) else ""
         for name in files:
             if name.lower().endswith(".mp3"):
-                p = Path(root) / name
                 try:
-                    st = os.stat(p)
+                    st = os.stat(os.path.join(root, name))
                 except OSError:
                     continue
-                entries.append((p.relative_to(MUSIC_DIR).as_posix(), st.st_size, st.st_mtime_ns))
+                entries.append((f"{rel_root}/{name}" if rel_root else name,
+                                st.st_size, st.st_mtime_ns))
     entries.sort()
 
     sig = hashlib.sha1(
@@ -294,6 +302,15 @@ class Handler(BaseHTTPRequestHandler):
     def _wants_gzip(self):
         return "gzip" in self.headers.get("Accept-Encoding", "")
 
+    def _http_date(self):
+        """Cabecera Date cacheada (granularidad 1 s, válida según RFC 9110):
+        evita formatear la fecha en cada respuesta."""
+        now = time.monotonic()
+        if now - _DATE_CACHE[1] >= 1.0:
+            _DATE_CACHE[0] = self.date_time_string()
+            _DATE_CACHE[1] = now
+        return _DATE_CACHE[0]
+
     def _send(self, status, headers, body: b"", head: bool = False,
               content_length: int = None):
         if isinstance(headers, str):
@@ -308,7 +325,7 @@ class Handler(BaseHTTPRequestHandler):
         headers["Content-Length"] = str(
             len(body) if content_length is None else content_length)
         lines = [f"HTTP/1.1 {status}", "Server: MiMusica/2.0",
-                 f"Date: {self.date_time_string()}"]
+                 f"Date: {self._http_date()}"]
         for k, v in headers.items():
             lines.append(f"{k}: {v}")
         blob = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
@@ -377,12 +394,17 @@ class Handler(BaseHTTPRequestHandler):
         if self._etag_ok(s["etag"]):
             self._304(s["etag"], {"Cache-Control": "public, max-age=0, must-revalidate"})
             return
-        body = s["body"]
-        self._send(200, {
+        h = {
             "Content-Type": s["type"],
             "ETag": s["etag"],
             "Cache-Control": "public, max-age=0, must-revalidate",
-        }, body, head)
+        }
+        gz = s.get("gz")
+        if gz and self._wants_gzip():
+            h["Content-Encoding"] = "gzip"      # ya viene comprimido de arranque
+            self._send(200, h, gz, head)
+        else:
+            self._send(200, h, s["body"], head)
 
     # --- /api/tracks -----------------------------------------------------------
 
@@ -659,6 +681,9 @@ def _preload_static():
             continue
         _STATIC[name] = {
             "body": body,
+            # gzip precalculado al arrancar (nivel 9, sólo se hace una vez):
+            # cero CPU de compresión en cada petición estática.
+            "gz": gzip.compress(body, 9) if len(body) > 512 else None,
             "type": ctype,
             "etag": '"' + hashlib.sha1(body).hexdigest()[:20] + '"',
         }

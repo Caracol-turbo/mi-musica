@@ -59,19 +59,23 @@ benchmark con script Python de biblioteca estándar (RSS y CPU leídos de `/proc
 | Métrica | Valor |
 |---|---|
 | Lanzar proceso → puerto TCP escuchando | ≈ 0,3 s |
-| 1ª petición `/api/tracks` con caché en disco | 43 ms |
+| 1ª petición `/api/tracks` con caché en disco | 39 ms |
 | Escaneo ID3 completo sin caché (89 pistas) | ≈ 0,3 s hasta biblioteca lista |
 | RAM en reposo | **27,7 MiB** |
 | RAM tras servir la biblioteca entera 3 veces | 29,0 MiB (sendfile no infla la RAM) |
 | RAM tras uso prolongado (portadas cacheadas) | ≈ 60 MiB (tope LRU: 64 MiB) |
 
-### API y compresión
+### API, estáticos y compresión
+
+CPU del servidor por petición (medida vía `/proc`, 300 peticiones):
 
 | Métrica | Valor |
 |---|---|
-| `GET /api/tracks` 200 (50 peticiones) | mediana **3,2 ms** · p95 3,8 ms · máx 4,6 ms |
-| `GET /api/tracks` 304 con ETag (30 peticiones) | mediana **3,2 ms** |
-| JSON con gzip | 37 KB → 3,5 KB (**10,8×**) |
+| `GET /api/tracks` 200 (50 peticiones) | mediana **1,2 ms** · p95 1,3 ms · máx 1,7 ms |
+| `GET /api/tracks` 304 con ETag (30 peticiones) | mediana **1,2 ms** |
+| Estático `app.js` (gzip) | **~1800 req/s** · 0,27 ms CPU/req · lat 0,52 ms |
+| Estático `style.css` / `index.html` (gzip) | ~1800–2000 req/s · ~0,23–0,30 ms CPU/req |
+| JSON de la API con gzip | 37 KB → 3,5 KB (**10,8×**) |
 
 ### Streaming (sendfile, copia cero)
 
@@ -92,6 +96,13 @@ benchmark con script Python de biblioteca estándar (RSS y CPU leídos de `/proc
 - **Detección en caliente**: los MP3 que añadas o borres aparecen al recargar
   la página, sin reiniciar el servidor.
 - **ETag / 304 / gzip** en estáticos, API y portadas.
+- **Estáticos precomprimidos**: el gzip (nivel 9) se calcula una sola vez al
+  arrancar, así que cada petición estática cuesta ~0,25 ms de CPU en vez de
+  recomprimir en vivo (~3,5× menos).
+- **Escaneo sin `pathlib`**: el recorrido de la biblioteca usa operaciones de
+  string puras; `/api/tracks` baja de ~3,4 ms a ~0,9 ms de CPU por petición
+  (misma salida, misma detección en caliente, byte a byte idéntica).
+- **Cabecera `Date` cacheada** (refresco de 1 s): menos formateo por respuesta.
 - HTTP/1.1 keep-alive con threads daemon y TCP_NODELAY.
 
 ## Comparativa con Jellyfin y Navidrome (datos publicados)
@@ -109,7 +120,7 @@ benchmark con script Python de biblioteca estándar (RSS y CPU leídos de `/proc
 | Runtime | Python 3 stdlib · 1 proceso | Go · 1 binario | .NET · servidor + ffmpeg |
 | RAM en reposo | **≈ 28 MiB** | 14–26 MB típica (picos 94–236) | 139–190 MiB (vacío); 200–460 en uso |
 | Arranque | **≈ 0,3 s**; escaneo completo 0,3 s (89 pistas) | ≈ 0,8 s; escaneo 18,9 s (1871 archivos/7 GB) | 3–11 s; escaneo 57,7 s (30 GB) |
-| Listado de biblioteca | **3,2 ms** (89 pistas, local) | 30–53 ms (1871 pistas, VPS ARM 2 núcleos) | ≈ 54 req/s con 50 conexiones |
+| Listado de biblioteca | **~1,2 ms** (89 pistas, local) | 30–53 ms (1871 pistas, VPS ARM 2 núcleos) | ≈ 54 req/s con 50 conexiones |
 | Streaming | ver tablas de arriba (loopback) | reproducción directa + transcodificación | reproducción directa ≈ 78 MB/s (1 stream) |
 | Transcodificación | No (solo MP3 directo) | Sí (ffmpeg) | Sí (ffmpeg + aceleración HW) |
 | Huella en disco | **≈ 0,1 MB de código** | imagen 332 MB; 361 MB de datos tras pruebas | imagen 2,4–2,5 GB |

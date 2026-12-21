@@ -77,7 +77,12 @@ def _parse_apic(body: bytes):
         mime = body[1:j].decode("iso-8859-1", "replace").strip() or "image/jpeg"
         p = j + 2                                 # NUL + tipo de imagen
         if enc in (1, 2):                         # UTF-16: NUL de 2 bytes
-            k = p + (p & 1)
+            # La descripción empieza EXACTAMENTE en p (sus unidades de 2 bytes
+            # también). El viejo ajuste `p + (p & 1)` desalineaba el barrido
+            # cuando p era impar: encontraba el NUL final un carácter antes y
+            # devolvía la imagen con un byte \x00 basura delante (JPEG que el
+            # navegador se niega a mostrar).
+            k = p
             while k + 1 < len(body) and not (body[k] == 0 and body[k + 1] == 0):
                 k += 2
             return mime, body[k + 2:]

@@ -7,18 +7,18 @@ Ejecútalo EN EL PC DONDE ESTÁ DISCORD (con el cliente de escritorio abierto):
 
 Opcionalmente: --server http://IP:5000  (por defecto http://192.168.1.101:5000)
 
-Comprueba, paso a paso: entorno, servidor, socket IPC de Discord, conexión y
-envío real de una actividad de prueba, que se deja visible 60 segundos para
-que la mires en tu perfil de Discord de escritorio. Al terminar la limpia.
+Comprueba, paso a paso: entorno, servidor, socket IPC de Discord (con el
+propio detector de pypresence), conexión y envío real de una actividad de
+prueba, que se deja visible 60 segundos para que la mires en tu perfil de
+Discord de escritorio. Al terminar la limpia.
 """
 
 import argparse
-import glob
 import json
 import os
-import socket
 import sys
 import time
+import traceback
 import urllib.request
 
 try:  # consolas de Windows: salida UTF-8 sin caracteres rotos
@@ -44,31 +44,16 @@ def bad(text):
 
 
 def find_ipc():
-    """Busca el socket IPC del cliente de Discord (pipe en Windows, unix en Linux/mac)."""
-    candidates = []
-    if os.name == "nt":
-        for i in range(10):
-            candidates.append(("pipe", rf"\\.\pipe\discord-ipc-{i}"))
-    else:
-        dirs = [
-            f"/run/user/{os.geteuid()}",
-            os.environ.get("XDG_RUNTIME_DIR", ""),
-            "/tmp",
-            os.environ.get("TMPDIR", ""),
-        ]
-        for d in dirs:
-            if d:
-                candidates += [("file", p) for p in glob.glob(os.path.join(d, "discord-ipc-*"))]
-    for kind, path in candidates:
-        try:
-            s = socket.socket(socket.AF_PIPE if kind == "pipe" else socket.AF_UNIX)
-            s.settimeout(2)
-            s.connect(path)
-            s.close()
-            return path
-        except (OSError, ValueError):
-            continue
-    return None
+    r"""Busca el pipe/socket IPC de Discord con el detector propio de pypresence.
+
+    En Windows usa open() sobre \\?\pipe\discord-ipc-N (sin socket.AF_PIPE,
+    que no existe en todos los builds). Devuelve (ruta, error).
+    """
+    try:
+        from pypresence.utils import get_ipc_path
+        return get_ipc_path(), None
+    except Exception as e:
+        return None, f"{e.__class__.__name__}: {e}"
 
 
 def main():
@@ -84,7 +69,13 @@ def main():
 
     # ---- 1) entorno --------------------------------------------------------
     step(1, 5, "Entorno (Python + pypresence)")
-    print(f"  Python {sys.version.split()[0]} sobre {sys.platform}")
+    pyver = ".".join(map(str, sys.version_info[:3]))
+    print(f"  Python {pyver} sobre {sys.platform}")
+    if sys.version_info >= (3, 14):
+        print(f"  ⚠ pypresence declara soporte para Python 3.9–3.13; el 3.{sys.version_info[1]}")
+        print("    es más nuevo que sus pruebas. Si algo falla más abajo, la")
+        print("    solución probable es instalar Python 3.12/3.13 y usarlo con:")
+        print("      py -3.12 discord_bridge.py --server ...")
     try:
         from pypresence import ActivityType, Presence
         ok("pypresence está instalado")
@@ -107,13 +98,17 @@ def main():
 
     # ---- 3) Discord de escritorio ------------------------------------------
     step(3, 5, "Cliente de Discord de escritorio")
-    ipc = find_ipc()
+    ipc, ipc_err = find_ipc()
     if ipc:
-        ok(f"socket IPC encontrado: {ipc}")
+        ok(f"pipe IPC encontrado: {ipc}")
+    elif ipc_err:
+        bad(f"el detector IPC falló: {ipc_err}")
     else:
         bad("NO hay ningún Discord de escritorio corriendo en este PC")
         print("  → Abre la APLICACIÓN Discord instalada (no discord.com en el navegador)")
         print("    e inicia sesión en la cuenta donde quieres ver el status.")
+        print("  → Si Discord está abierto como administrador y esta ventana no,")
+        print("    ciérralo y reábrelo sin admin (los pipes no cruzan privilegios).")
         print("  → Vuelve a ejecutar este diagnóstico después.")
         return 1
 
@@ -125,6 +120,10 @@ def main():
         ok("conectado al cliente de Discord")
     except Exception as e:
         bad(f"no conecta: {e.__class__.__name__}: {e}")
+        traceback.print_exc()
+        print("\n  → Si el rastro menciona asyncio/socket, prueba con Python 3.12/3.13:")
+        print("      winget install Python.Python.3.13")
+        print("      py -3.13 -m pip install pypresence")
         return 1
     try:
         rpc.update(
@@ -136,6 +135,7 @@ def main():
         ok("status de prueba ENVIADO a Discord")
     except Exception as e:
         bad(f"no se pudo enviar el status: {e.__class__.__name__}: {e}")
+        traceback.print_exc()
         try:
             rpc.close()
         except Exception:

@@ -391,6 +391,7 @@ function playIndex(i) {
   render();
   scrollActiveIntoView();
   updateMediaSession(t);
+  reportNowPlaying(!audio.paused, true);     // Discord: cambio de pista ya
   if (lyricsOpen()) {                        // el panel queda abierto: cargar nueva pista
     els.lyricsTrack.textContent = `${t.title} — ${artistOf(t)}`;
     setLyricsBg(t);
@@ -879,6 +880,54 @@ function scrollActiveIntoView() {
   const el = document.querySelector(".track.active");
   if (el) el.scrollIntoView({ block: "nearest" });
 }
+
+/* ---------- "sonando ahora" → servidor (Discord Rich Presence) ----------
+   Informa de lo que suena para que el puente de Discord del PC del usuario
+   muestre el status al estilo Spotify, tanto si escucha desde la web como
+   desde la app Android. Latido cada 20 s y reporte inmediato en
+   play/pausa/cambio de pista/seek. El servidor descarta el reporte si deja
+   de recibir latidos (~75 s), así el status se limpia solo al cerrar la
+   pestaña o matar el proceso. */
+let npLast = 0;
+function npPayload(playing) {
+  const t = current >= 0 ? queue[current] : null;
+  return JSON.stringify({
+    source: "web",
+    id: t ? t.id : "",
+    title: t ? t.title : "",
+    artist: t && artistOf(t) !== UNKNOWN_ARTIST ? artistOf(t) : "",
+    album: t && albumOf(t) !== NO_ALBUM ? albumOf(t) : "",
+    duration: t ? (t.duration || audio.duration || 0) : 0,
+    position: audio.currentTime || 0,
+    playing: !!playing,
+    cover: t && t.cover ? t.cover : "",
+  });
+}
+function reportNowPlaying(playing, force) {
+  const now = Date.now();
+  if (!force && now - npLast < 1500) return;   // corta ráfagas (seek, etc.)
+  npLast = now;
+  try {
+    fetch("/api/now-playing", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: npPayload(playing),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {}
+}
+setInterval(() => { if (current >= 0) reportNowPlaying(!audio.paused, true); }, 20000);
+audio.addEventListener("play", () => reportNowPlaying(true, true));
+audio.addEventListener("pause", () => reportNowPlaying(false, true));
+audio.addEventListener("loadedmetadata", () => reportNowPlaying(!audio.paused, true));
+audio.addEventListener("seeked", () => reportNowPlaying(!audio.paused, false));
+window.addEventListener("pagehide", () => {
+  if (current < 0) return;
+  try {
+    navigator.sendBeacon("/api/now-playing",
+      new Blob([npPayload(false)], { type: "application/json" }));
+  } catch {}
+});
 
 /* ---------- arranque ---------- */
 loadTracks();

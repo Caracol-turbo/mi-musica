@@ -49,6 +49,11 @@ LRCLIB_URL = "https://lrclib.net/api/get"
 LRCLIB_UA = "MiMusica/2.0 (personal self-hosted player)"
 LRCLIB_MISS_TTL = 30 * 86400      # no re-sondear "sin letra" durante 30 días
 
+# "Sonando ahora" (puente Discord): registro de qué reproduce cada cliente
+# (web o Android) vía POST /api/now-playing. El puente lo consulta con GET.
+NP_STALE_S = 75.0                 # sin latido este tiempo → se da por detenido
+NP_MAX_BODY = 8192                # tope del cuerpo POST en bytes
+
 # ---------------------------------------------------------------- estado global
 
 _lock = threading.Lock()          # protege el estado compartido
@@ -61,6 +66,8 @@ _COVER_MAX = 64 * 1024 * 1024     # tope de la caché de portadas
 _STATIC = {}                      # nombre -> {"body", "gz", "etag", "type"}
 _LYRICS = {}                      # rel -> {"mtime", "size", "data"|"miss", "ts"}
 _DATE_CACHE = ["", 0.0]           # [texto, monotonic] cabecera Date, refresco 1 s
+_NP_LOCK = threading.Lock()       # protege _NP (now playing)
+_NP = {}                          # source -> {"data": {...}, "ts": float}
 
 
 # ---------------------------------------------------------------- caché de metadatos
@@ -357,6 +364,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self._route(True)
 
+    def do_POST(self):
+        path = unquote(self.path.split("?", 1)[0])
+        try:
+            if path == "/api/now-playing":
+                self._now_playing_post()
+            else:
+                self._error(404, "404 Not Found")
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            try:
+                self._error(500, "500 Internal Server Error")
+            except Exception:
+                self.close_connection = True
+
     def _route(self, head: bool):
         path = unquote(self.path.split("?", 1)[0])
         try:
@@ -366,6 +390,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._static(path[len("/static/"):], head)
             elif path == "/api/tracks":
                 self._tracks(head)
+            elif path == "/api/now-playing":
+                self._now_playing_get(head)
             elif path.startswith("/api/lyrics/"):
                 self._lyrics(path[len("/api/lyrics/"):], head)
             elif path.startswith("/api/cover/"):
@@ -423,6 +449,104 @@ class Handler(BaseHTTPRequestHandler):
             body = lib["gz"]
             h["Content-Encoding"] = "gzip"
         self._send(200, h, body, head)
+
+    # --- /api/now-playing (puente Discord) ----------------------------------------
+
+    def _now_playing_post(self):
+        """Un cliente (web o Android) informa de qué suena.
+
+        Cuerpo JSON: {source, id, title, artist, album, duration, position,
+        playing, cover?}. Se guarda en memoria por origen con el timestamp
+        del servidor; el puente de Discord lo lee con GET. Sin autenticación
+        (misma política que el resto de la API: red local de confianza).
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            self._send(411, "text/plain; charset=utf-8",
+                       b"Content-Length required")
+            return
+        if length > NP_MAX_BODY:
+            self._send(413, "text/plain; charset=utf-8", b"Payload too large")
+            return
+        try:
+            d = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(d, dict):
+                raise ValueError("no es un objeto JSON")
+        except Exception:
+            self._send(400, "application/json", b'{"error": "JSON invalido"}')
+            return
+
+        def s(key, maxlen):
+            v = d.get(key)
+            return v.strip()[:maxlen] if isinstance(v, str) else ""
+
+        def num(key):
+            v = d.get(key)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+                return 0.0
+            return min(float(v), 7 * 86400.0)
+
+        source = s("source", 32).lower() or "other"
+        data = {
+            "id": s("id", 1024),
+            "title": s("title", 300),
+            "artist": s("artist", 300),
+            "album": s("album", 300),
+            "duration": num("duration"),
+            "position": num("position"),
+            "playing": bool(d.get("playing")),
+            "cover": s("cover", 2048) or None,
+        }
+        with _NP_LOCK:
+            _NP[source] = {"data": data, "ts": time.time()}
+        self._send(200, {"Content-Type": "application/json"}, b'{"ok":true}')
+
+    def _now_playing_get(self, head: bool):
+        """"Sonando ahora" actual para el puente de Discord.
+
+        Gana la fuente más reciente que esté reproduciendo; si ninguna
+        reproduce, se devuelve la más reciente con playing=false (para que
+        el puente limpie el status). Los reportes sin latido durante
+        NP_STALE_S se descartan. La portada se resuelve de la biblioteca
+        (caché en memoria, sin re-escaneo) a partir del id de la pista.
+        """
+        now = time.time()
+        with _NP_LOCK:
+            fresh = [(e["ts"], src, e["data"]) for src, e in _NP.items()
+                     if e["ts"] > now - NP_STALE_S]
+        pool = [x for x in fresh if x[2]["playing"]] or fresh
+        if not pool:
+            out = {"playing": False}
+        else:
+            ts, src, data = max(pool, key=lambda x: x[0])
+            cover = data.get("cover")
+            lib = _LIB                        # referencia atómica; sin lock
+            if data["id"] and lib is not None:
+                for t in lib["tracks"]:
+                    if t["id"] == data["id"]:
+                        if t.get("cover"):
+                            cover = t["cover"]
+                        break
+            out = {
+                "playing": bool(data["playing"]),
+                "source": src,
+                "id": data["id"],
+                "title": data["title"],
+                "artist": data["artist"],
+                "album": data["album"],
+                "duration": data["duration"],
+                "position": data["position"],
+                "cover": cover,
+                "ts": ts,
+            }
+        body = json.dumps(out, ensure_ascii=False).encode("utf-8")
+        self._send(200, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-cache",
+        }, body, head)
 
     # --- /api/lyrics -------------------------------------------------------------
 

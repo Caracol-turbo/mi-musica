@@ -252,6 +252,14 @@ consola) y suéltalo en la carpeta de inicio (`Win+R` → `shell:startup`).
 
 ### Solución de problemas
 
+¿Algo no funciona? Ejecuta el **diagnóstico automático** en el PC con Discord
+(revisa entorno, servidor, socket IPC de Discord y envía un status de prueba
+visible 60 s):
+
+```bash
+python diag_discord.py --server http://IP-DEL-SERVIDOR:5000
+```
+
 | Síntoma | Causa / arreglo |
 |---|---|
 | `Discord no disponible (DiscordNotFound)` | El cliente de Discord de escritorio no está abierto en ese PC (la versión web de Discord **no** sirve: el Rich Presence requiere el cliente de escritorio) |

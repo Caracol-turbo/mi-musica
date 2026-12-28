@@ -161,10 +161,6 @@ a cambio de 10–100× más RAM y de una base de datos que mantener.
   letra sin sincronizar se muestra tal cual; si no existe, se avisa. Cada pista se
   consulta **una sola vez** (caché persistente en `.cache/lyrics.json`, las
   ausencias se re-sondean a los 30 días). Requiere internet.
-- **Status de Discord al estilo Spotify**: si suena algo —desde la web o desde la
-  app Android— tu Discord muestra *"Escuchando MiMusica"* con el título, el
-  artista, el cronómetro en vivo, la portada del álbum y un botón para abrir el
-  reproductor. Ver la sección [Discord](#discord-status-al-estilo-spotify).
 
 ### Atajos de teclado
 
@@ -181,113 +177,11 @@ a cambio de 10–100× más RAM y de una base de datos que mantener.
 | `/`              | Enfocar la búsqueda        |
 | `Esc`            | Volver de una vista detalle|
 
-## Discord: status al estilo Spotify
-
-Cuando suena algo —desde la **web** o desde la **app Android**— tu Discord
-muestra el status **"Escuchando MiMusica"** con el título, el artista, el
-cronómetro en vivo, la portada del álbum y un botón para abrir el reproductor.
-
-Discord solo muestra este status en su **cliente de escritorio**, y ese cliente
-solo admite conexiones **locales**; por eso el puente vive en el PC con Discord
-y sondea al servidor (que recibe el reporte de cualquier cliente):
-
-```
-[PC servidor]                                [PC cliente con Discord]
- app.py                                       discord_bridge.py
-  POST /api/now-playing ◄── la web y el Android reportan   ├─ GET /api/now-playing cada 5 s
-  GET  /api/now-playing ◄────────────────────────────────  └─ habla con Discord por IPC local
-```
-
-El servidor mantiene el registro en memoria: gana quien reproduce más
-recientemente; si ningún cliente reporta durante ~75 s, el status se limpia solo
-(al cerrar la pestaña o matar la app no queda nada "colgado").
-
-### Cómo funciona la portada
-
-Discord descarga las imágenes del status desde **sus servidores**, no desde tu
-PC, así que una URL privada de tu LAN (`http://192.168.x.x:5000/...`) nunca se
-vería — lo documenta el propio Discord. La solución (la misma que usa el plugin
-oficial de Discord para Navidrome): el puente **publica cada portada en
-[catbox.moe](https://catbox.moe)** (gratuito, sin cuenta, permanente) y usa esa
-URL pública. Se cachea por álbum (cada portada se sube una sola vez por sesión
-de puente); si la subida falla, el status funciona sin imagen. Para desactivar
-la publicación, `--no-cover`.
-
-### Preparación en el PC con Discord (Windows o Linux)
-
-1. Instala Python 3.9+ y la única dependencia del puente:
-
-   ```bash
-   pip install pypresence          # Linux
-   py -m pip install pypresence    # Windows
-   ```
-
-2. Ejecútalo apuntando al servidor (la misma IP que usas en el navegador o en la
-   app Android; el Application ID de la aplicación "MiMusica" ya viene por
-   defecto):
-
-   ```bash
-   python discord_bridge.py --server http://IP-DEL-SERVIDOR:5000
-   ```
-
-3. Déjalo corriendo (puedes minimizar la terminal). Si cierras Discord, el puente
-   reconecta solo cada 30 s.
-
-Opciones útiles: `--dry-run` (vería qué enviaría sin tocar Discord), `--no-cover`
-(desactiva la portada: no se publica nada en catbox.moe), `--interval` (segundos
-entre sondeos).
-
-**Arranque automático en Linux** (servicio de usuario systemd):
-
-```ini
-# ~/.config/systemd/user/mimusica-bridge.service
-[Unit]
-Description=MiMusica → Discord bridge
-After=network-online.target
-
-[Service]
-ExecStart=/usr/bin/python3 /RUTA/A/mi-musica/discord_bridge.py --server http://IP:5000
-Restart=always
-
-[Install]
-WantedBy=default.target
-```
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable --now mimusica-bridge
-```
-
-**En Windows**: crea un acceso directo a
-`pythonw discord_bridge.py --server http://IP:5000` (con `pythonw` no sale
-consola) y suéltalo en la carpeta de inicio (`Win+R` → `shell:startup`).
-
-### Solución de problemas
-
-¿Algo no funciona? Ejecuta el **diagnóstico automático** en el PC con Discord
-(revisa entorno, servidor, socket IPC de Discord y envía un status de prueba
-visible 60 s):
-
-```bash
-python diag_discord.py --server http://IP-DEL-SERVIDOR:5000
-```
-
-| Síntoma | Causa / arreglo |
-|---|---|
-| `Discord no disponible (DiscordNotFound)` | El cliente de Discord de escritorio no está abierto en ese PC (la versión web de Discord **no** sirve: el Rich Presence requiere el cliente de escritorio) |
-| `servidor inalcanzable` | IP mal puesta o servidor apagado; comprueba que abres `http://IP:5000` en el navegador |
-| No aparece el status con música sonando | Discord → Ajustes → **Privacidad de la actividad** → activa "Compartir tu actividad detectada" |
-| La portada no aparece | Discord no puede leer URLs de tu LAN: el puente la publica en catbox.moe. Mira el log del puente por si hay "aviso: no se pudo publicar la portada" (¿sin internet? ¿catbox caído?). Se puede desactivar con `--no-cover` |
-| Suena en web y en Android a la vez | Gana el que haya reportado más recientemente reproduciendo |
-
 ## Arquitectura
 
 ```
-app.py             Servidor HTTP (stdlib): enrutado, rangos, sendfile, cachés,
-                   gzip/ETag y registro "sonando ahora" (/api/now-playing)
-id3lite.py         Lector ID3v2.2/2.3/2.4 + ID3v1 + duración MP3 (Xing/VBRI/CBR), sin dependencias
-discord_bridge.py  Puente → Discord Rich Presence (se ejecuta en el PC con Discord;
-                   única pieza con dependencia externa: pypresence)
-static/            Interfaz web (HTML/CSS/JS, sin frameworks)
-.cache/            Caché persistente de metadatos (se crea solo)
+app.py        Servidor HTTP (stdlib): enrutado, rangos, sendfile, cachés, gzip/ETag
+id3lite.py    Lector ID3v2.2/2.3/2.4 + ID3v1 + duración MP3 (Xing/VBRI/CBR), sin dependencias
+static/       Interfaz web (HTML/CSS/JS, sin frameworks)
+.cache/       Caché persistente de metadatos (se crea solo)
 ```

@@ -202,6 +202,17 @@ El servidor mantiene el registro en memoria: gana quien reproduce más
 recientemente; si ningún cliente reporta durante ~75 s, el status se limpia solo
 (al cerrar la pestaña o matar la app no queda nada "colgado").
 
+### Cómo funciona la portada
+
+Discord descarga las imágenes del status desde **sus servidores**, no desde tu
+PC, así que una URL privada de tu LAN (`http://192.168.x.x:5000/...`) nunca se
+vería — lo documenta el propio Discord. La solución (la misma que usa el plugin
+oficial de Discord para Navidrome): el puente **publica cada portada en
+[catbox.moe](https://catbox.moe)** (gratuito, sin cuenta, permanente) y usa esa
+URL pública. Se cachea por álbum (cada portada se sube una sola vez por sesión
+de puente); si la subida falla, el status funciona sin imagen. Para desactivar
+la publicación, `--no-cover`.
+
 ### Preparación en el PC con Discord (Windows o Linux)
 
 1. Instala Python 3.9+ y la única dependencia del puente:
@@ -223,7 +234,8 @@ recientemente; si ningún cliente reporta durante ~75 s, el status se limpia sol
    reconecta solo cada 30 s.
 
 Opciones útiles: `--dry-run` (vería qué enviaría sin tocar Discord), `--no-cover`
-(desactiva la portada), `--interval` (segundos entre sondeos).
+(desactiva la portada: no se publica nada en catbox.moe), `--interval` (segundos
+entre sondeos).
 
 **Arranque automático en Linux** (servicio de usuario systemd):
 
@@ -265,7 +277,7 @@ python diag_discord.py --server http://IP-DEL-SERVIDOR:5000
 | `Discord no disponible (DiscordNotFound)` | El cliente de Discord de escritorio no está abierto en ese PC (la versión web de Discord **no** sirve: el Rich Presence requiere el cliente de escritorio) |
 | `servidor inalcanzable` | IP mal puesta o servidor apagado; comprueba que abres `http://IP:5000` en el navegador |
 | No aparece el status con música sonando | Discord → Ajustes → **Privacidad de la actividad** → activa "Compartir tu actividad detectada" |
-| La portada no aparece | El cliente de Discord tiene que poder descargar la portada del servidor; prueba `--no-cover` para descartar y revisa que la IP sea accesible desde ese PC |
+| La portada no aparece | Discord no puede leer URLs de tu LAN: el puente la publica en catbox.moe. Mira el log del puente por si hay "aviso: no se pudo publicar la portada" (¿sin internet? ¿catbox caído?). Se puede desactivar con `--no-cover` |
 | Suena en web y en Android a la vez | Gana el que haya reportado más recientemente reproduciendo |
 
 ## Arquitectura

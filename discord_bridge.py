@@ -17,8 +17,14 @@ Opciones:
     --client-id ID     aplicación de Discord (o env DISCORD_CLIENT_ID;
                        por defecto la aplicación "MiMusica" del usuario)
     --interval S       cada cuántos segundos sondear (por defecto 5)
-    --no-cover         no enviar la portada (por si Discord no la acepta)
+    --no-cover         no enviar portada (evita publicarla en catbox.moe)
     --dry-run          no toca Discord: imprime por pantalla lo que enviaría
+
+La portada: Discord descarga las imágenes del status desde SUS servidores
+(no desde tu PC), así que la URL privada de tu LAN nunca se vería. El puente
+por eso publica cada portada en catbox.moe (gratuito, sin cuenta, permanente)
+y usa esa URL pública; se cachea por portada, así cada álbum se sube una sola
+vez por sesión de puente. Si la subida falla, el status funciona sin imagen.
 
 El status se actualiza solo al cambiar de pista/pausa y con un latido de
 20 s (respetando el límite de Discord). Al pausar o dejar de sonar, el
@@ -59,7 +65,7 @@ def fetch_now_playing(server: str, timeout: float) -> dict:
 
 
 def absolute_cover(server: str, cover) -> str | None:
-    """Portada del servidor como URL absoluta (la descarga el cliente Discord).
+    """Portada del servidor como URL absoluta (se descarga para subirla).
 
     La ruta se codifica: los ids de pista llevan espacios, acentos y guiones,
     y una URL limpia se descarga sin sustos (el servidor decodifica al recibir).
@@ -69,6 +75,72 @@ def absolute_cover(server: str, cover) -> str | None:
     if cover.startswith(("http://", "https://")):
         return cover
     return server.rstrip("/") + urllib.parse.quote(cover, safe="/:?&=%")
+
+
+# ---------------------------------------------------------------- portada pública
+#
+# Discord descarga las imágenes del Rich Presence desde SUS servidores (no desde
+# tu PC), así que una URL privada de la LAN nunca se vería (lo documenta el
+# propio Discord). La solución, igual que en el plugin oficial de Discord para
+# Navidrome, es publicar la portada en un hosting público: usamos catbox.moe
+# (gratuito, sin cuenta, permanente). Se cachea por portada en memoria, así que
+# cada álbum se sube una sola vez por sesión de puente. Si la subida falla, el
+# status sigue funcionando sin imagen y no se reintenta durante 5 min.
+
+_CATBOX_URL = "https://catbox.moe/user/api.php"
+_COVER_TTL_S = 7 * 86400           # catbox es permanente: basta con la caché
+_COVER_FAIL_TTL_S = 5 * 60         # no reintentar subidas fallidas antes
+_COVER_MAX_BYTES = 5 * 1024 * 1024
+_cover_cache = {}                  # url LAN -> (url pública | None, ts)
+
+
+def upload_cover(local_url: str) -> str | None:
+    """Descarga la portada del servidor y la publica en catbox.moe."""
+    try:
+        with urllib.request.urlopen(local_url, timeout=15) as r:
+            data = r.read(_COVER_MAX_BYTES + 1)
+        if len(data) > _COVER_MAX_BYTES:
+            return None
+        ctype = "image/jpeg"
+        if data[:4] == b"\x89PNG":
+            ctype = "image/png"
+        boundary = "----MiMusicaBridgeCover"
+        body = b"".join([
+            f'--{boundary}\r\nContent-Disposition: form-data; name="reqtype"\r\n\r\nfileupload\r\n'.encode(),
+            f'--{boundary}\r\nContent-Disposition: form-data; name="fileToUpload"; filename="cover.jpg"\r\nContent-Type: {ctype}\r\n\r\n'.encode(),
+            data,
+            f"\r\n--{boundary}--\r\n".encode(),
+        ])
+        req = urllib.request.Request(_CATBOX_URL, data=body, headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "User-Agent": "Mozilla/5.0 (MiMusicaBridge/1.0)",
+        })
+        with urllib.request.urlopen(req, timeout=60) as r:
+            url = r.read().decode().strip()
+        if url.startswith("https://files.catbox.moe/"):
+            return url
+        return None
+    except Exception as e:
+        log(f"aviso: no se pudo publicar la portada ({e})")
+        return None
+
+
+def resolve_cover(server: str, cover) -> str | None:
+    """URL pública de la portada (cacheada). None si no hay portada o falla."""
+    abs_url = absolute_cover(server, cover)
+    if not abs_url:
+        return None
+    hit = _cover_cache.get(abs_url)
+    if hit:
+        cached_url, ts = hit
+        ttl = _COVER_TTL_S if cached_url else _COVER_FAIL_TTL_S
+        if time.time() - ts < ttl:
+            return cached_url
+    pub = upload_cover(abs_url)
+    if pub:
+        log(f"🖼 portada publicada en {pub}")
+    _cover_cache[abs_url] = (pub, time.time())
+    return pub
 
 
 def signature(st: dict, server: str, with_cover: bool):
@@ -92,7 +164,7 @@ def build_activity(st: dict, server: str, with_cover: bool) -> dict:
     album = st.get("album")
     if album:
         act["large_text"] = album[:128]
-    cover = absolute_cover(server, st.get("cover")) if with_cover else None
+    cover = resolve_cover(server, st.get("cover")) if with_cover else None
     if cover:
         act["large_image"] = cover
     return act
@@ -106,7 +178,8 @@ def main() -> None:
                     default=os.environ.get("DISCORD_CLIENT_ID", DEFAULT_CLIENT_ID),
                     help="Application ID de Discord (env DISCORD_CLIENT_ID)")
     ap.add_argument("--interval", type=float, default=5.0)
-    ap.add_argument("--no-cover", action="store_true")
+    ap.add_argument("--no-cover", action="store_true",
+                    help="no enviar portada (evita subirla a catbox.moe)")
     ap.add_argument("--dry-run", action="store_true",
                     help="no toca Discord; imprime lo que enviaría")
     args = ap.parse_args()
